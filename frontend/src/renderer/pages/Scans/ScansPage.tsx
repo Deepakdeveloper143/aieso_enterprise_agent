@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Loader2, Play, CheckCircle2, Clock, Shield, Network, Globe, Database, Zap, RefreshCw } from "lucide-react";
 import { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 
 import { api } from "../../services/api";
 import { useAuth } from "../../store/auth";
@@ -47,6 +48,7 @@ const SCAN_STEPS = [
 
 export default function ScansPage() {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const canScan = useAuth((s) => s.has("scan:run"));
   const [result, setResult] = useState<ScanResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -323,7 +325,10 @@ export default function ScansPage() {
                     {s.started_at ? new Date(s.started_at).toLocaleString() : "—"}
                   </td>
                   <td className="px-4 py-3">
-                    <button className="text-xs text-sky-400 hover:text-sky-300">
+                    <button
+                      onClick={() => navigate(`/scans/${s.id}`)}
+                      className="text-xs text-sky-400 hover:text-sky-300"
+                    >
                       View Details
                     </button>
                   </td>

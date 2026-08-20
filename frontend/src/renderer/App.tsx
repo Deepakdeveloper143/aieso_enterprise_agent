@@ -26,6 +26,7 @@ import FindingsPage from "./pages/Findings/FindingsPage";
 import InvestigationsPage from "./pages/Investigations/InvestigationsPage";
 import NotificationsPage from "./pages/Notifications/NotificationsPage";
 import ScansPage from "./pages/Scans/ScansPage";
+import ScanDetailsPage from "./pages/Scans/ScanDetailsPage";
 import SecureSharePage from "./pages/SecureShare/SecureSharePage";
 import SettingsPage from "./pages/Settings/SettingsPage";
 import SOCDashboardPage from "./pages/SOC/SOCDashboard";
@@ -92,6 +93,7 @@ export default function App() {
           <Route path="/compliance" element={<ComplianceCenterPage />} />
           <Route path="/quantum" element={<QuantumSecurityPage />} />
           <Route path="/scans" element={<ScansPage />} />
+          <Route path="/scans/:scanId" element={<ScanDetailsPage />} />
           <Route path="/repositories" element={<RepositoryScannerPage />} />
           <Route path="/agents" element={<AgentCommandCenterPage />} />
           <Route path="/a2a" element={<A2AFabricPage />} />

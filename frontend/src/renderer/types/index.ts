@@ -160,6 +160,52 @@ export interface ScanResult {
   degraded_reasons: string[];
 }
 
+export interface ScanAgentExecution {
+  agent: string;
+  status: string;
+  findings: number;
+  error: string | null;
+}
+
+export interface ScanFinding {
+  id: string;
+  severity: string;
+  title: string;
+  finding_type: string;
+  asset_path: string | null;
+  remediation_status: string;
+  device_id: string | null;
+  agent_type: string;
+}
+
+export interface ScanDetail {
+  scan_id: string;
+  agent_type: string;
+  scan_type: string;
+  status: string;
+  started_at: string | null;
+  completed_at: string | null;
+  duration_seconds: number | null;
+  requested_by: { id: string; email: string; name: string | null } | null;
+  target:
+    | { kind: "device"; device_id: string; device_hostname: string | null }
+    | { kind: "organization"; organization_id: string };
+  error_message: string | null;
+  correlation_id: string | null;
+  summary: {
+    findings_count: number;
+    critical: number;
+    high: number;
+    medium: number;
+    low: number;
+    approvals_pending: number;
+    findings_linked: number;
+  };
+  agents: ScanAgentExecution[];
+  findings: ScanFinding[];
+  config: Record<string, unknown>;
+}
+
 export interface AgentInfo {
   status: string;
   is_healthy: boolean;

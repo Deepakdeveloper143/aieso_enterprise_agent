@@ -93,6 +93,7 @@ import type {
   Scan,
   SessionMemoryEntry,
   SocDashboard,
+  ScanDetail,
   ScanResult,
   TokenResponse,
   WorkingContext,
@@ -433,6 +434,8 @@ export const api = {
 
   // --- Scans ---
   listScans: () => request<{ total: number; scans: Scan[] }>("GET", "/scans"),
+
+  getScan: (scanId: string) => request<ScanDetail>("GET", `/scans/${scanId}`),
 
   runScan: (agentType: string, scanType = "quick") =>
     request<ScanResult>("POST", "/scans/run", { agent_type: agentType, scan_type: scanType }),

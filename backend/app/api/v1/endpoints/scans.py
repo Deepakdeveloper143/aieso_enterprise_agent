@@ -18,7 +18,7 @@ from fastapi import (
     status,
 )
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser, require_permission, resolve_organization_id
@@ -33,7 +33,11 @@ from app.exceptions import (
     AgentTimeoutError,
     AgentUnavailableError,
 )
+from app.models.device import Device
+from app.models.finding import Finding
 from app.models.scan import Scan
+from app.models.user import User
+from app.models.workflow import ApprovalRequest
 from app.services.analysis import AnalysisService
 from app.services.finding_pipeline import FindingPipeline
 from app.services.repository_scan import (
@@ -392,4 +396,139 @@ async def list_scans(
             }
             for s in scans
         ],
+    }
+
+
+# Only the statuses the backend actually records, mapped to an agent-execution
+# label. Never inferred beyond what the scan row says.
+_AGENT_STATUS = {
+    "completed": "completed",
+    "failed": "failed",
+    "running": "running",
+    "pending": "queued",
+    "cancelled": "cancelled",
+}
+
+
+@router.get("/{scan_id}")
+async def get_scan(
+    scan_id: uuid.UUID,
+    user: CurrentUser = Depends(require_permission(Permission.SCAN_READ)),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """
+    The complete, real result of one scan.
+
+    Everything here is stored data or a scan-scoped query against it: the scan's
+    own metadata and status, the single agent it dispatched and that agent's real
+    outcome, the findings it produced (queried by ``scan_id`` — never the global
+    findings table), the severity breakdown from the scan's stored counters, and
+    the count of pending approvals raised from *this* scan's findings. Fields the
+    deployment does not persist per scan (e.g. a correlation id) are returned as
+    ``null`` rather than a fabricated value.
+
+    The organization boundary is enforced: a scan belonging to another tenant is
+    a 404, indistinguishable from one that does not exist, so the endpoint never
+    confirms the existence of a scan the caller may not see.
+    """
+    org_id = resolve_organization_id(user, None)
+    scan = (await db.execute(select(Scan).where(Scan.id == scan_id))).scalar_one_or_none()
+    if scan is None or scan.organization_id != org_id:
+        raise HTTPException(status_code=404, detail="No such scan.")
+
+    # Who requested it — may be null (users are SET NULL on delete).
+    requested_by = None
+    if scan.initiated_by:
+        u = (
+            await db.execute(select(User).where(User.id == scan.initiated_by))
+        ).scalar_one_or_none()
+        if u is not None:
+            name = " ".join(p for p in (u.first_name, u.last_name) if p).strip()
+            requested_by = {"id": str(u.id), "email": u.email, "name": name or None}
+
+    # Target: a device when the scan was device-scoped, otherwise org-wide.
+    if scan.device_id:
+        device = (
+            await db.execute(select(Device).where(Device.id == scan.device_id))
+        ).scalar_one_or_none()
+        target = {
+            "kind": "device",
+            "device_id": str(scan.device_id),
+            "device_hostname": device.hostname if device is not None else None,
+        }
+    else:
+        target = {"kind": "organization", "organization_id": str(scan.organization_id)}
+
+    # Findings THIS scan produced. New findings carry this scan_id; recurring
+    # findings stay attributed to the scan that first saw them, so this list can
+    # be smaller than findings_count — reported honestly via findings_linked.
+    finding_rows = (
+        await db.execute(
+            select(Finding)
+            .where(Finding.scan_id == scan.id)
+            .order_by(Finding.risk_score.desc(), Finding.created_at.desc())
+            .limit(200)
+        )
+    ).scalars().all()
+    findings = [
+        {
+            "id": str(f.id),
+            "severity": f.severity,
+            "title": f.title,
+            "finding_type": f.finding_type,
+            "asset_path": f.asset_path,
+            "remediation_status": f.remediation_status,
+            "device_id": str(f.device_id) if f.device_id else None,
+            "agent_type": scan.agent_type,
+        }
+        for f in finding_rows
+    ]
+
+    # Pending approvals raised from this scan's findings — a real deep-link count.
+    approvals_pending = (
+        await db.execute(
+            select(func.count())
+            .select_from(ApprovalRequest)
+            .join(Finding, ApprovalRequest.finding_id == Finding.id)
+            .where(Finding.scan_id == scan.id, ApprovalRequest.status == "pending")
+        )
+    ).scalar_one()
+
+    # The one agent this scan dispatched, with its real outcome. Not inferred
+    # from the agent registry — a scan runs exactly the agent it was given.
+    agents = [
+        {
+            "agent": scan.agent_type,
+            "status": _AGENT_STATUS.get(scan.status, scan.status),
+            "findings": scan.findings_count,
+            "error": scan.error_message,
+        }
+    ]
+
+    config = scan.scan_config or {}
+    return {
+        "scan_id": str(scan.id),
+        "agent_type": scan.agent_type,
+        "scan_type": scan.scan_type,
+        "status": scan.status,
+        "started_at": scan.started_at.isoformat() if scan.started_at else None,
+        "completed_at": scan.completed_at.isoformat() if scan.completed_at else None,
+        "duration_seconds": scan.duration_seconds,
+        "requested_by": requested_by,
+        "target": target,
+        "error_message": scan.error_message,
+        # Not persisted per scan in this deployment — honest null, not a guess.
+        "correlation_id": config.get("correlation_id"),
+        "summary": {
+            "findings_count": scan.findings_count,
+            "critical": scan.critical_count,
+            "high": scan.high_count,
+            "medium": scan.medium_count,
+            "low": scan.low_count,
+            "approvals_pending": approvals_pending,
+            "findings_linked": len(finding_rows),
+        },
+        "agents": agents,
+        "findings": findings,
+        "config": config,
     }
