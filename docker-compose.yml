@@ -1,0 +1,60 @@
+# AI-ESO — production-shaped composition.
+#
+# The malware scanner (ClamAV) is an INTERNAL service. Its TCP protocol is
+# neither authenticated nor encrypted, so port 3310 is NEVER published to the
+# host or the Internet — only the backend, on the shared internal network,
+# reaches it as `clamav:3310`. See docs/malware-scanning.md.
+services:
+  clamav:
+    # Official ClamAV image, pinned (never rely on an unpinned :latest in
+    # production). This tag bakes a signature database into the image so the
+    # daemon reaches "ready" quickly; for always-fresh signatures use the
+    # `*_base` variant with a persistent volume (see docs).
+    image: clamav/clamav:1.4.3
+    container_name: aieso-clamav
+    restart: unless-stopped
+    networks:
+      - aieso-internal
+    volumes:
+      # Persist the downloaded signature database across restarts so the daemon
+      # does not re-download on every boot.
+      - clamav-db:/var/lib/clamav
+    # A real daemon readiness probe (PING -> PONG), not mere container liveness.
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      # First boot loads the signature database before clamd binds its socket.
+      start_period: 180s
+    # NOTE: intentionally NO `ports:` mapping. clamd stays inside the network.
+
+  backend:
+    build:
+      context: ./backend
+    container_name: aieso-backend
+    restart: unless-stopped
+    env_file:
+      - ./.env
+    environment:
+      # Inside the network the daemon is reached by service name, never
+      # localhost. Fail-closed: with scanning enabled, an unreachable clamd
+      # blocks uploads rather than passing them.
+      CLAMAV_ENABLED: "true"
+      CLAMAV_HOST: "clamav"
+      CLAMAV_PORT: "3310"
+      CLAMAV_TIMEOUT_SECONDS: "30"
+    ports:
+      - "8000:8000"
+    depends_on:
+      clamav:
+        condition: service_healthy
+    networks:
+      - aieso-internal
+
+networks:
+  aieso-internal:
+    driver: bridge
+
+volumes:
+  clamav-db:

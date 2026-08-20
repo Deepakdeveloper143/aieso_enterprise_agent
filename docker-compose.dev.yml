@@ -1,0 +1,13 @@
+# Development / diagnostics override.
+#
+# Publishes clamd on the LOOPBACK interface only (127.0.0.1) so a developer can
+# run the real ClamAVScanner client from the Windows/host machine against the
+# live daemon for controlled verification. This is bound to loopback — it is NOT
+# exposed to the LAN or the Internet. Do not use this override in production.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d clamav
+#
+services:
+  clamav:
+    ports:
+      - "127.0.0.1:3310:3310"

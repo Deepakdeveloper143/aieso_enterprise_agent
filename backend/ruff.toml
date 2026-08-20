@@ -1,0 +1,63 @@
+# Ruff configuration.
+#
+# The selection is deliberately narrower than ruff's defaults. Running the full
+# default set over this codebase reports ~2,100 findings, of which none were
+# actual bugs — 1,082 were `Optional[X]` vs `X | None`, and the 14
+# "undefined name" hits were SQLAlchemy forward references in string
+# annotations that ruff cannot resolve.
+#
+# A gate that fails 2,100 times on its first run is a gate people learn to
+# skip. So this selects the rules that catch *defects* — undefined names,
+# shadowed definitions, mutable defaults, blocking calls in async paths,
+# naive datetimes — and leaves formatting preferences out. Widening it later is
+# a deliberate decision with its own diff.
+
+line-length = 100
+target-version = "py312"
+
+exclude = [
+    ".venv",
+    "migrations/versions",  # generated; their style is Alembic's, not ours
+    "__pycache__",
+]
+
+[lint]
+select = [
+    "E9",     # syntax errors and undefined-name-adjacent failures
+    "F",      # pyflakes: unused imports, undefined names, redefinitions
+    "B",      # bugbear: mutable defaults, except-in-loop, misuse patterns
+    "S",      # bandit: subprocess, hardcoded credentials, weak crypto
+    "ASYNC",  # blocking calls inside async functions
+    "DTZ",    # naive datetimes — a security product timestamps everything
+    "T20",    # print() left in production code
+]
+
+ignore = [
+    # FastAPI's entire dependency-injection idiom is `Depends()` in a default
+    # argument. Flagging it would mean 387 findings on correct code.
+    "B008",
+    # Broad excepts are used deliberately at agent and scanner boundaries: one
+    # scanner failing must not lose the others, and the failure modes of
+    # reading a live Windows host are open-ended. Each site is commented.
+    "BLE001",
+    # `assert` in tests is the point.
+    "S101",
+    # Subprocess use is confined to `windows_api.py`, which never uses
+    # `shell=True` and only runs pre-declared PSCommand constants.
+    "S603",
+    "S607",
+    # Randomness here is for jitter and identifiers, never for keys — key
+    # material comes from `secrets` and the PQC library.
+    "S311",
+]
+
+[lint.per-file-ignores]
+# pytest fixtures shadow the imported name by design; that is how a fixture is
+# requested. F401 fires on fixtures imported purely for their side effect.
+"tests/*" = ["F811", "F401", "S105", "S106", "DTZ"]
+# Model modules use string forward references that ruff cannot resolve without
+# importing the target, which would create a circular import.
+"app/models/*" = ["F821"]
+
+[lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path"]

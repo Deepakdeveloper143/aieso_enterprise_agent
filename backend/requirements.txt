@@ -1,0 +1,92 @@
+fastapi==0.115.6
+uvicorn[standard]==0.32.1
+python-multipart==0.0.20
+
+
+# Async
+anyio>=4.7.0
+
+# Database
+sqlalchemy[asyncio]>=2.0.43
+asyncpg>=0.30.0
+alembic>=1.16.0
+supabase>=2.17.0
+
+# Config
+pydantic>=2.10.3
+pydantic-settings>=2.6.1
+
+# Security
+PyJWT>=2.10.1
+bcrypt>=4.2.1
+cryptography>=45.0.6
+
+# AI
+groq>=0.31.0
+
+# HTTP
+httpx>=0.28.1
+aiohttp>=3.11.11
+
+# Data
+numpy>=2.2.1
+pandas>=2.2.3
+
+# Utils
+regex>=2024.11.6
+psutil>=6.1.1
+
+# Quantum
+# quantcrypt ships prebuilt PQClean binaries per CPython ABI (cp311/cp312/cp313
+# for win_amd64). It has NO cp314 build, so on Python 3.14 the ML-KEM/ML-DSA
+# extensions fail to load with PQAImportError and the vault degrades to its
+# controlled "PQC unavailable" state. Run on Python 3.11–3.13 (see
+# .python-version) for working post-quantum key rotation.
+quantcrypt>=1.0.1
+
+# Repository analysis
+# Parsed only with safe_load, never load — workflow files are untrusted input.
+PyYAML>=6.0.3
+
+# Cache
+redis>=5.2.1
+aiocache>=0.12.3
+
+# Monitoring
+prometheus-client>=0.21.1
+opentelemetry-api>=1.29.0
+opentelemetry-sdk>=1.29.0
+
+# Logging
+structlog>=24.4.0
+
+# Testing
+pytest>=8.3.4
+pytest-asyncio>=0.25.0
+pytest-cov>=6.0.0
+# conftest builds every test database on sqlite+aiosqlite. It was missing here
+# and the suite passed only while the package happened to be installed; a clean
+# environment could not collect a single test.
+aiosqlite>=0.20.0
+
+# Utilities
+python-dateutil>=2.9.0
+pytz>=2024.2
+orjson>=3.10.12
+tenacity>=9.0.0
+
+# Report rendering
+# `eportlab` was a typo for `reportlab`: no such package exists on PyPI, so
+# `pip install -r requirements.txt` failed outright on a clean environment.
+# Pinned to a floor rather than left bare, so a future major release cannot
+# change the rendering surface without anyone choosing it.
+reportlab>=4.0.0
+openpyxl>=3.1.0
+# Cloud security (OPTIONAL). The CloudSecurityAgent imports these lazily and
+# reports NOT_CONFIGURED when they are absent, so the platform runs without
+# them. Install only where AWS/Azure scanning is wanted:
+#   pip install boto3 azure-identity azure-mgmt-storage azure-mgmt-security
+# boto3>=1.34
+# azure-identity>=1.16
+# azure-mgmt-storage>=21.0
+# azure-mgmt-security>=6.0

@@ -1,0 +1,160 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-base: #0f1117;
+  --bg-panel: #161923;
+  --bg-elevated: #1d2130;
+  --border: #262b3a;
+  --text-primary: #e6e9f0;
+  --text-muted: #8b93a7;
+  --accent: #4f8cff;
+  --critical: #ff4d4f;
+  --high: #ff8c42;
+  --medium: #ffd166;
+  --low: #4dabf7;
+  --safe: #2fbf71;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---------------------------------------------------------------------------
+   Appearance preferences (Settings Center)
+
+   All driven by attributes/variables the appearance store writes to
+   <html>. These are cosmetic, contain no secrets, and persist in localStorage.
+   --------------------------------------------------------------------------- */
+
+/* The wallpaper is a fixed layer behind the app shell. It only ever paints a
+   local gradient or a user-chosen image — never a remote resource. */
+.aieso-wallpaper {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+.aieso-wallpaper__overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: #020617;
+}
+
+/* Reduced / off animations: honour the user's motion preference app-wide. */
+html[data-animations="off"] * {
+  transition: none !important;
+  animation: none !important;
+}
+html[data-animations="reduced"] * {
+  transition-duration: 0.001ms !important;
+  animation-duration: 0.001ms !important;
+}
+
+/* Density and font scale are scoped to the settings surface so a preference
+   cannot break the layout of an unrelated page. */
+[data-density="compact"] {
+  --settings-gap: 0.75rem;
+  --settings-pad: 0.75rem;
+}
+[data-density="comfortable"] {
+  --settings-gap: 1.25rem;
+  --settings-pad: 1rem;
+}
+[data-density="spacious"] {
+  --settings-gap: 1.75rem;
+  --settings-pad: 1.5rem;
+}
+[data-font="small"] {
+  font-size: 0.85rem;
+}
+[data-font="medium"] {
+  font-size: 1rem;
+}
+[data-font="large"] {
+  font-size: 1.15rem;
+}
+
+/* ---------------------------------------------------------------------------
+   Light theme.
+
+   The app is authored in a dark slate palette using Tailwind utilities
+   directly (bg-slate-950, text-slate-200, …). Rather than rewrite every page
+   with dark: variants, the light theme remaps that palette when
+   <html data-theme="light"> is set. These rules are un-layered and more
+   specific than the utilities they override, so they win the cascade. The dark
+   theme is the default and needs no overrides.
+   --------------------------------------------------------------------------- */
+
+html[data-theme="light"] body {
+  background: #eef2f7;
+  color: #0f172a;
+}
+
+/* Backgrounds: the dark scale inverts to a light one. */
+html[data-theme="light"] .bg-slate-950 { background-color: #eef2f7; }
+html[data-theme="light"] .bg-slate-900 { background-color: #ffffff; }
+html[data-theme="light"] .bg-slate-800 { background-color: #e2e8f0; }
+html[data-theme="light"] .bg-slate-700 { background-color: #cbd5e1; }
+
+/* Hover backgrounds used by the sidebar and buttons. */
+html[data-theme="light"] .hover\:bg-slate-950:hover { background-color: #e2e8f0; }
+html[data-theme="light"] .hover\:bg-slate-900:hover { background-color: #eef2f7; }
+html[data-theme="light"] .hover\:bg-slate-800:hover { background-color: #e2e8f0; }
+
+/* Text: light scale flips so high-emphasis text is dark on light. */
+html[data-theme="light"] .text-slate-100 { color: #0f172a; }
+html[data-theme="light"] .text-slate-200 { color: #1e293b; }
+html[data-theme="light"] .text-slate-300 { color: #334155; }
+html[data-theme="light"] .text-slate-400 { color: #475569; }
+html[data-theme="light"] .text-slate-500 { color: #64748b; }
+html[data-theme="light"] .text-slate-600 { color: #94a3b8; }
+html[data-theme="light"] .hover\:text-slate-100:hover { color: #0f172a; }
+html[data-theme="light"] .hover\:text-slate-200:hover { color: #1e293b; }
+
+/* Borders and dividers. */
+html[data-theme="light"] .border-slate-950,
+html[data-theme="light"] .border-slate-900,
+html[data-theme="light"] .border-slate-800 { border-color: #e2e8f0; }
+html[data-theme="light"] .border-slate-700 { border-color: #cbd5e1; }
+
+/* Form controls default to the deep background; keep them readable on light. */
+html[data-theme="light"] input,
+html[data-theme="light"] select,
+html[data-theme="light"] textarea {
+  color: #0f172a;
+}
+html[data-theme="light"] input::placeholder,
+html[data-theme="light"] textarea::placeholder {
+  color: #94a3b8;
+}
+
+/* Severity-tinted panels (red-950/emerald-950/amber-950/sky-950 etc.) are near
+   -black in dark mode; lift them to a soft tint so they read on a light base. */
+html[data-theme="light"] .bg-red-950 { background-color: #fef2f2; }
+html[data-theme="light"] .bg-emerald-950 { background-color: #ecfdf5; }
+html[data-theme="light"] .bg-amber-950 { background-color: #fffbeb; }
+html[data-theme="light"] .bg-sky-950 { background-color: #f0f9ff; }
+html[data-theme="light"] .text-red-300 { color: #b91c1c; }
+html[data-theme="light"] .text-emerald-300,
+html[data-theme="light"] .text-emerald-400 { color: #047857; }
+html[data-theme="light"] .text-amber-300,
+html[data-theme="light"] .text-amber-400 { color: #b45309; }
+html[data-theme="light"] .text-sky-300 { color: #0369a1; }

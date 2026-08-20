@@ -1,0 +1,284 @@
+name: CI
+
+# Gates run in the order the master specification lays out:
+#   lint → type check → unit → integration → security → dependency scan → build
+#
+# They are separate jobs rather than steps in one, so a failure names the gate
+# that failed instead of "the build broke". Jobs that do not depend on each
+# other run in parallel; `needs:` is used only where a later gate would be
+# meaningless without an earlier one.
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  # A new push supersedes an in-flight run of the same ref. Without this a
+  # busy branch queues runs that are already answering an obsolete question.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "20"
+  # The suite builds its own SQLite database per test. Set here so no job
+  # accidentally reaches a real PostgreSQL instance.
+  DATABASE_URL: "sqlite+aiosqlite:///./ci.db"
+  # Not a secret: it exists so the startup guard passes in CI. Every real
+  # deployment supplies its own, and a placeholder that reached production
+  # would be caught by `validate_secret_key`'s known-placeholder check.
+  SECRET_KEY: "ci-only-not-a-production-secret-key-000000000000"
+
+jobs:
+  # --------------------------------------------------------------------
+  # Gate 1 — lint and format
+  # --------------------------------------------------------------------
+  backend-lint:
+    name: Backend lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install linters
+        run: python -m pip install --upgrade pip ruff
+
+      - name: Ruff — defect rules (blocking)
+        # This subset is at zero and stays there. It covers the rules that
+        # catch actual defects: syntax errors, undefined names, bindings that
+        # are assigned and never used, and stray print() in production code.
+        working-directory: backend
+        run: ruff check app tests --select E9,F82,F841,T20
+
+      - name: Ruff — full project config (advisory)
+        # The wider set in backend/ruff.toml reports ~165 findings, none of
+        # which were bugs when last reviewed. Advisory so the number is visible
+        # and can be driven down deliberately, rather than blocking unrelated
+        # work from day one.
+        working-directory: backend
+        continue-on-error: true
+        run: ruff check app tests --output-format github
+
+      # Black is deliberately absent. The codebase is not black-formatted, and
+      # adding a blocking formatter now would produce one enormous diff that
+      # buries every real change behind it. Introduce it with its own commit
+      # when someone chooses to.
+
+  # --------------------------------------------------------------------
+  # Gate 2 — type checking
+  # --------------------------------------------------------------------
+  backend-types:
+    name: Backend type check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          pip install mypy
+
+      - name: mypy
+        # Not yet clean across the whole tree, so this reports without failing
+        # the run. Flipping it to blocking is a deliberate decision, not
+        # something to happen accidentally on an unrelated pull request.
+        continue-on-error: true
+        run: mypy backend/app --ignore-missing-imports --no-strict-optional
+
+  # --------------------------------------------------------------------
+  # Gate 3 and 4 — unit and integration tests
+  #
+  # Run on Linux for speed and on Windows because the endpoint agents call
+  # Windows APIs. A Linux-only pass says nothing about the code that reads
+  # the registry, and claiming otherwise is how a broken agent ships.
+  # --------------------------------------------------------------------
+  backend-tests:
+    name: Backend tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Migrations apply and reverse
+        # A migration that only works forward is a deploy with no rollback, so
+        # the down path is exercised here rather than discovered during one.
+        working-directory: backend
+        run: |
+          python -m alembic upgrade head
+          python -m alembic downgrade base
+          python -m alembic upgrade head
+
+      - name: Test suite
+        working-directory: backend
+        run: python -m pytest tests -q --cov=app --cov-report=term-missing
+
+      - name: Upload coverage
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: backend/.coverage
+          if-no-files-found: ignore
+
+  # --------------------------------------------------------------------
+  # Gate 5 — security tests and static analysis
+  # --------------------------------------------------------------------
+  security:
+    name: Security checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          pip install bandit
+
+      - name: Security-focused tests
+        # The suite's own adversarial tests: prompt injection, tenant escape,
+        # authorization bypass, secret leakage, plugin signing.
+        working-directory: backend
+        run: |
+          python -m pytest tests -q -k "purify or rbac or mfa or vault or plugin or edge or auth"
+
+      - name: Bandit
+        # -ll: report medium and high only. Low-severity findings on a codebase
+        # this size are almost entirely subprocess and assert usage that has
+        # already been reviewed, and a gate that always fails is a gate people
+        # learn to skip.
+        run: bandit -r backend/app -ll
+
+  # --------------------------------------------------------------------
+  # Gate 6 — dependency scan
+  # --------------------------------------------------------------------
+  dependencies:
+    name: Dependency scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          pip install pip-audit
+
+      - name: pip-audit
+        # Blocking. A known-exploited dependency in a security product is not
+        # a warning, and this is the gate the specification calls out by name.
+        run: pip-audit --requirement backend/requirements.txt --strict
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: npm audit
+        working-directory: frontend
+        # High and above. Moderate advisories in a build-time dependency do not
+        # reach the shipped Electron bundle, and failing on them trains people
+        # to pass --force.
+        run: npm audit --audit-level=high
+
+  # --------------------------------------------------------------------
+  # Gate 7 — frontend build
+  # --------------------------------------------------------------------
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install
+        working-directory: frontend
+        run: npm ci
+
+      - name: Type check
+        working-directory: frontend
+        run: npx tsc --noEmit
+
+      - name: Build
+        working-directory: frontend
+        run: npm run build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: renderer-bundle
+          path: frontend/dist
+          if-no-files-found: error
+
+  # --------------------------------------------------------------------
+  # Gate 8 — package
+  #
+  # Only after every other gate. Producing an installer from a tree that
+  # failed its security tests is worse than producing nothing, because the
+  # artefact outlives the run that made it.
+  # --------------------------------------------------------------------
+  package:
+    name: Package (Windows)
+    needs: [backend-lint, backend-tests, security, dependencies, frontend]
+    if: github.event_name == 'push'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build desktop application
+        working-directory: frontend
+        run: npm run build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aieso-desktop-${{ github.sha }}
+          path: frontend/dist
+          retention-days: 14
+
+      # Code signing is deliberately absent. It needs a certificate this
+      # repository does not hold, and a step that pretends to sign produces an
+      # unsigned binary that everything downstream treats as signed. Add it
+      # here with the real certificate in a secret when one exists.

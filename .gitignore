@@ -1,0 +1,14 @@
+.venv/
+.env
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+dist/
+build/
+
+frontend/release/
+
+backend/.coverage
+backend/coverage.xml
+backend/_test_results.txt
