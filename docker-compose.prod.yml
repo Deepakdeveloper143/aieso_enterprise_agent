@@ -1,0 +1,57 @@
+# AI-ESO — production override.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# Hardens the base stack: the backend is no longer published to the host (only
+# the frontend is reachable, and ideally only behind the TLS reverse proxy in
+# deploy/edge-nginx.tls.conf); every service gets resource limits, an always
+# restart policy, dropped capabilities, and no-new-privileges.
+services:
+  clamav:
+    restart: always
+    security_opt: ["no-new-privileges:true"]
+    deploy:
+      resources:
+        limits: { cpus: "2.0", memory: 3g }   # clamd holds the signature DB in RAM
+
+  redis:
+    restart: always
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 512m }
+
+  backend:
+    restart: always
+    environment:
+      DEBUG: "false"
+      LOG_JSON: "true"
+    # No host port in production — the frontend proxies to it over the internal
+    # network. Reset the published-ports list from the base file to empty.
+    ports: []
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    read_only: true
+    # The only path the app writes to is a scratch dir for repository scans.
+    tmpfs:
+      - /tmp
+    deploy:
+      resources:
+        limits: { cpus: "2.0", memory: 2g }
+
+  frontend:
+    restart: always
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    read_only: true
+    # Nginx needs writable scratch/cache/pid locations under a read-only root.
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+      - /var/run
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 256m }

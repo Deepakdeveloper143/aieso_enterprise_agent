@@ -250,7 +250,7 @@ class SecurityToolbox:
         metrics = await secure_share_metrics(self._db, self._org)
         # Scanner health so the Copilot can answer "is ClamAV available" and
         # "was my file scanned" truthfully. Safe fields only — no host/port.
-        scanner = await _malware.get_malware_scanner().health()
+        scanner = await _malware.get_malware_scanner().health_check()
         scanner_safe = {
             "provider": scanner.get("provider"),
             "available": scanner.get("available", False),

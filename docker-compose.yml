@@ -1,56 +1,89 @@
-# AI-ESO — production-shaped composition.
+# AI-ESO — full application stack.
 #
-# The malware scanner (ClamAV) is an INTERNAL service. Its TCP protocol is
-# neither authenticated nor encrypted, so port 3310 is NEVER published to the
-# host or the Internet — only the backend, on the shared internal network,
-# reaches it as `clamav:3310`. See docs/malware-scanning.md.
+#   docker compose up -d      # frontend + backend + clamav + redis
+#   docker compose ps         # all four become healthy
+#
+# The database is Supabase/PostgreSQL (managed, external) — DATABASE_URL in .env.
+# No PostgreSQL container: the architecture uses Supabase, so self-hosting it
+# would be a second, divergent source of truth.
+#
+# Only the frontend is published. Redis and ClamAV stay on the internal network;
+# the backend is reachable from the host on 8000 for convenience in this base
+# file, and is closed off in docker-compose.prod.yml.
 services:
   clamav:
-    # Official ClamAV image, pinned (never rely on an unpinned :latest in
-    # production). This tag bakes a signature database into the image so the
-    # daemon reaches "ready" quickly; for always-fresh signatures use the
-    # `*_base` variant with a persistent volume (see docs).
+    # Official ClamAV, pinned. Internal-only: the clamd TCP protocol is neither
+    # authenticated nor encrypted, so port 3310 is never published.
     image: clamav/clamav:1.4.3
     container_name: aieso-clamav
     restart: unless-stopped
-    networks:
-      - aieso-internal
+    networks: [aieso-internal]
     volumes:
-      # Persist the downloaded signature database across restarts so the daemon
-      # does not re-download on every boot.
-      - clamav-db:/var/lib/clamav
-    # A real daemon readiness probe (PING -> PONG), not mere container liveness.
+      - clamav-db:/var/lib/clamav          # persist the signature database
     healthcheck:
-      test: ["CMD", "clamdcheck.sh"]
+      test: ["CMD", "clamdcheck.sh"]        # real PING to clamd, not liveness
       interval: 30s
       timeout: 10s
       retries: 5
-      # First boot loads the signature database before clamd binds its socket.
-      start_period: 180s
-    # NOTE: intentionally NO `ports:` mapping. clamd stays inside the network.
+      start_period: 180s                    # first boot loads the signature DB
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: aieso-redis
+    restart: unless-stopped
+    networks: [aieso-internal]
+    # Durable append-only + periodic snapshot. Internal-only: 6379 is never
+    # published. To require a password, append `--requirepass <pw>` here, add
+    # `-a <pw>` to the healthcheck, and set REDIS_URL to redis://:<pw>@redis:6379/0.
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
 
   backend:
     build:
       context: ./backend
+    image: aieso-backend:latest
     container_name: aieso-backend
     restart: unless-stopped
     env_file:
-      - ./.env
+      - ./.env                              # secrets/config at runtime, never baked in
     environment:
-      # Inside the network the daemon is reached by service name, never
-      # localhost. Fail-closed: with scanning enabled, an unreachable clamd
-      # blocks uploads rather than passing them.
+      # Inside the network, dependencies are reached by service name — never
+      # localhost/127.0.0.1. Fail-closed malware scanning is preserved: with
+      # scanning enabled, an unreachable clamd blocks uploads.
       CLAMAV_ENABLED: "true"
       CLAMAV_HOST: "clamav"
       CLAMAV_PORT: "3310"
       CLAMAV_TIMEOUT_SECONDS: "30"
+      # The backend always reaches the redis service by name on the internal
+      # network. Override in .env only for an external managed Redis.
+      REDIS_URL: "redis://redis:6379/0"
+      PORT: "8000"
     ports:
-      - "8000:8000"
+      - "8000:8000"                         # closed in prod override
     depends_on:
       clamav:
         condition: service_healthy
-    networks:
-      - aieso-internal
+      redis:
+        condition: service_healthy
+    networks: [aieso-internal]
+
+  frontend:
+    build:
+      context: ./frontend
+    image: aieso-frontend:latest
+    container_name: aieso-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "8080:8080"                         # the only public entrypoint
+    networks: [aieso-internal]
 
 networks:
   aieso-internal:
@@ -58,3 +91,4 @@ networks:
 
 volumes:
   clamav-db:
+  redis-data:

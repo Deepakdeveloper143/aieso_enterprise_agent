@@ -22,7 +22,7 @@ async def malware_status(
     port are never exposed. Reports the real availability of the daemon.
     """
     settings = get_settings()
-    health = await malware.get_malware_scanner().health()
+    health = await malware.get_malware_scanner().health_check()
     return {
         "configured": settings.clamav_enabled,
         "provider": health.get("provider", "none"),

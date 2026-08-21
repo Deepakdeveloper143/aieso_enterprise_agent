@@ -38,7 +38,14 @@ _SECRET_KEY = "test-secret-key-long-enough-for-the-production-guard-value"
 def _signing_key(monkeypatch):
     from app.config import get_settings
 
-    monkeypatch.setattr(get_settings(), "secret_key", _SECRET_KEY)
+    settings = get_settings()
+    monkeypatch.setattr(settings, "secret_key", _SECRET_KEY)
+    # These tests exercise the share/crypto/authorization flow, not malware
+    # scanning. Pin the scanner off so the outcome does not depend on the
+    # developer's ambient .env (CLAMAV_ENABLED) or on a live ClamAV daemon —
+    # with scanning enabled and clamd down, every upload fails closed (correct
+    # behaviour) and would mask what these tests actually cover.
+    monkeypatch.setattr(settings, "clamav_enabled", False)
     reset_key_provider()
     yield
     reset_key_provider()
