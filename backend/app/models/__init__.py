@@ -49,7 +49,6 @@ from app.models.secure_share import (
     SecureShare,
     SecureShareEvent,
 )
-
 __all__ = [
     "Organization",
     "User",

@@ -26,6 +26,7 @@ from app.api.v1.endpoints.scans import router as scans_router
 from app.api.v1.endpoints.secure_share import router as secure_share_router
 from app.api.v1.endpoints.security import router as security_router
 from app.api.v1.endpoints.settings import router as settings_router
+from app.api.v1.endpoints.threat_intel import router as threat_intel_router
 from app.api.v1.endpoints.users import router as users_router
 from app.api.v1.endpoints.vault import router as vault_router
 from app.api.v1.endpoints.workflows import router as workflows_router
@@ -94,3 +95,7 @@ api_router.include_router(secure_share_router)
 
 # Malware-scanner health and the EICAR self-test for Secure Share.
 api_router.include_router(security_router)
+
+# Threat-intelligence feed status, test-connection, and sync (honest baseline /
+# external state — never a silent fallback).
+api_router.include_router(threat_intel_router)

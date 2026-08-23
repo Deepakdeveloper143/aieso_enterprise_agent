@@ -1,14 +1,87 @@
-.venv/
+# =============================================================================
+# AI-ESO — .gitignore
+# Source, tests, migrations, docs, config templates, Dockerfiles, and CI only.
+# Never commit runtime/generated artifacts or secrets.
+# =============================================================================
+
+# Environment / secrets
 .env
+.env.*
+!.env.example
+
+# Python
+.venv/
+backend/.venv/
+venv/
+env/
 __pycache__/
 *.py[cod]
+*$py.class
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+backend/_test_results.txt
+
+# Node / frontend
 node_modules/
+frontend/node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Builds
 dist/
 build/
+frontend/dist/
+frontend/build/
+.vite/
 
-frontend/release/
+# Electron / installers
+release/
+electron-dist/
+*.exe
+*.msi
+*.dmg
+*.AppImage
+*.deb
+*.rpm
+*.blockmap
 
-backend/.coverage
-backend/coverage.xml
-backend/_test_results.txt
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+e2e.db
+test.db
+
+# Logs
+*.log
+logs/
+
+# Runtime / generated data
+tmp/
+temp/
+uploads/
+downloads/
+artifacts/
+cache/
+reports/generated/
+test-results/
+playwright-report/
+
+# Docker runtime volumes / saved images
+docker-data/
+redis-data/
+clamav-db/
+*.tar
+*.tar.gz
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

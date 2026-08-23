@@ -160,6 +160,49 @@ export interface ScanResult {
   degraded_reasons: string[];
 }
 
+export interface ThreatFeed {
+  id: string;
+  name: string;
+  provider: string;
+  enabled: boolean;
+  source?: string;
+  status: string;
+  last_sync: string | null;
+  indicators: number | null;
+  error: string | null;
+  error_code?: string | null;
+}
+
+export interface ThreatFeedStatus {
+  mode: "baseline" | "external";
+  status: string; // not_configured | healthy | degraded | error
+  reason: string | null;
+  feeds: ThreatFeed[];
+  baseline: { active: boolean; indicators: number; vulnerabilities: number; mitre_techniques: number };
+  last_sync: string | null;
+}
+
+export interface ThreatFeedSyncResult {
+  ok: boolean;
+  indicators_loaded: number;
+  vulnerabilities_loaded: number;
+  skipped: { file: string; reason: string }[];
+  error: string | null;
+  error_code: string | null;
+  duration_ms: number;
+  last_sync: string | null;
+  provider: string;
+}
+
+export interface ThreatFeedTestResult {
+  success: boolean;
+  provider?: string;
+  status: string;
+  latency_ms?: number | null;
+  error_code?: string | null;
+  error?: string | null;
+}
+
 export interface ScanAgentExecution {
   agent: string;
   status: string;

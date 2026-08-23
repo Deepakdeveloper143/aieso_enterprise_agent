@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ChevronRight, Crosshair, Info, Loader2, Radar, Search } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, CheckCircle2, ChevronRight, Crosshair, Database, Info, Loader2, Radar, RefreshCw, Search, Wifi } from "lucide-react";
 
 import { RiskScore, SeverityBadge } from "../../components/Severity";
 import { formatDateTime } from "../../components/ui";
-import { api } from "../../services/api";
-import type { Finding } from "../../types";
+import { ApiError, api } from "../../services/api";
+import { useAuth } from "../../store/auth";
+import type { Finding, ThreatFeedStatus } from "../../types";
 
 // The threat-intelligence signals the backend persists onto a finding's tags
 // during enrichment. There is no threat-actor / campaign / feed API — those
@@ -93,6 +94,8 @@ export default function ThreatIntelPage() {
           public-exploit flags, and ATT&amp;CK behavior.
         </p>
       </header>
+
+      <ThreatFeedsPanel />
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Tile label="Threat-relevant" value={all.length} />
@@ -221,6 +224,165 @@ export default function ThreatIntelPage() {
         than reconstructed. Selecting a row opens the underlying finding.
       </p>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Threat Feeds — the real feed state (baseline vs external), never a silent
+// "running on the built-in baseline". Explains WHY, WHAT is missing, HOW to fix.
+// ---------------------------------------------------------------------------
+
+const MODE_STYLE: Record<string, string> = {
+  external: "border-emerald-700 bg-emerald-950/50 text-emerald-300",
+  baseline: "border-amber-700 bg-amber-950/50 text-amber-300",
+};
+const STATUS_STYLE: Record<string, string> = {
+  healthy: "text-emerald-400",
+  degraded: "text-amber-400",
+  error: "text-red-400",
+  not_configured: "text-slate-400",
+};
+
+function ThreatFeedsPanel() {
+  const qc = useQueryClient();
+  const isAdmin = useAuth((s) => s.has("org:manage"));
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const status = useQuery({
+    queryKey: ["threat-feeds", "status"],
+    queryFn: api.threatFeedStatus,
+    refetchInterval: 60_000,
+  });
+
+  const sync = useMutation({
+    mutationFn: () => api.threatFeedSync(),
+    onSuccess: (r) => {
+      setMsg(`Sync complete — ${r.indicators_loaded} indicators, ${r.vulnerabilities_loaded} vulnerabilities loaded.`);
+      void qc.invalidateQueries({ queryKey: ["threat-feeds", "status"] });
+    },
+    onError: (e) =>
+      setMsg(e instanceof ApiError ? e.message : e instanceof Error ? e.message : "Sync failed."),
+  });
+
+  const test = useMutation({
+    mutationFn: () => api.threatFeedTestConnection(),
+    onSuccess: (r) =>
+      setMsg(
+        r.success
+          ? `Connection OK (${r.provider}${r.latency_ms != null ? `, ${r.latency_ms}ms` : ""}).`
+          : `Connection ${r.status}${r.error ? ` — ${r.error}` : ""}.`,
+      ),
+    onError: (e) => setMsg(e instanceof Error ? e.message : "Test failed."),
+  });
+
+  if (status.isLoading) {
+    return (
+      <section className="rounded-lg border border-slate-800 bg-slate-900 p-4 text-sm text-slate-400">
+        <Loader2 className="mr-2 inline h-4 w-4 animate-spin" /> Loading threat-feed status…
+      </section>
+    );
+  }
+  if (status.isError || !status.data) {
+    return (
+      <section className="rounded-lg border border-red-900 bg-red-950/40 p-4 text-sm text-red-300">
+        <AlertTriangle className="mr-2 inline h-4 w-4" /> Could not load threat-feed status.
+      </section>
+    );
+  }
+
+  const d: ThreatFeedStatus = status.data;
+  const modeLabel = d.mode === "external" ? "EXTERNAL" : "BASELINE";
+  const statusLabel = d.status.replace("_", " ").toUpperCase();
+
+  return (
+    <section className="rounded-lg border border-slate-800 bg-slate-900 p-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+          <Radar className="h-4 w-4 text-sky-400" /> Threat Feeds
+        </h2>
+        <div className="flex items-center gap-2">
+          <span className={`rounded border px-2 py-0.5 text-[11px] font-medium ${MODE_STYLE[d.mode] ?? MODE_STYLE.baseline}`}>
+            MODE: {modeLabel}
+          </span>
+          <span className={`text-xs font-medium ${STATUS_STYLE[d.status] ?? "text-slate-400"}`}>{statusLabel}</span>
+        </div>
+      </div>
+
+      {/* Baseline mode — explain why, plainly */}
+      {d.mode === "baseline" && (
+        <div className="rounded border border-amber-900/60 bg-amber-950/30 p-3 text-xs text-amber-200">
+          <p className="flex items-start gap-1.5">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>
+              <strong>External threat intelligence: NOT CONFIGURED.</strong> {d.reason}
+            </span>
+          </p>
+          <p className="mt-2 text-slate-400">
+            The built-in baseline is active ({d.baseline.indicators} indicators, {d.baseline.vulnerabilities} vulnerabilities,
+            {" "}{d.baseline.mitre_techniques} ATT&amp;CK techniques). To use an external feed, set
+            {" "}<span className="font-mono text-slate-300">THREAT_FEED_DIRECTORY</span> to a folder of feed files and sync.
+          </p>
+        </div>
+      )}
+
+      {/* External feeds — real per-feed cards */}
+      {d.feeds.length > 0 && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {d.feeds.map((f) => (
+            <div key={f.id} className="rounded border border-slate-800 bg-slate-950 p-3">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 text-sm text-slate-200">
+                  <Database className="h-3.5 w-3.5 text-slate-500" /> {f.name}
+                </span>
+                <span className={`text-xs font-medium ${STATUS_STYLE[f.status] ?? "text-slate-400"}`}>
+                  {f.status.toUpperCase()}
+                </span>
+              </div>
+              <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
+                <Row2 label="Provider" value={f.provider} />
+                <Row2 label="Indicators" value={f.indicators != null ? String(f.indicators) : "—"} />
+                <Row2 label="Last sync" value={f.last_sync ? formatDateTime(f.last_sync) : "never"} />
+                <Row2 label="Source" value={f.source ?? "—"} />
+              </dl>
+              {f.error && <p className="mt-1 text-[11px] text-red-400">Error: {f.error}</p>}
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button
+          onClick={() => { setMsg(null); test.mutate(); }}
+          disabled={!isAdmin || test.isPending}
+          title={isAdmin ? undefined : "Only administrators can manage feeds"}
+          className="inline-flex items-center gap-1.5 rounded border border-slate-700 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+        >
+          {test.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wifi className="h-3.5 w-3.5" />} Test Connection
+        </button>
+        <button
+          onClick={() => { setMsg(null); sync.mutate(); }}
+          disabled={!isAdmin || d.mode !== "external" || sync.isPending}
+          title={d.mode !== "external" ? "Configure an external feed first" : isAdmin ? undefined : "Only administrators can manage feeds"}
+          className="inline-flex items-center gap-1.5 rounded border border-slate-700 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+        >
+          {sync.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />} Sync Now
+        </button>
+        {msg && (
+          <span className="inline-flex items-center gap-1 text-xs text-slate-300">
+            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" /> {msg}
+          </span>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function Row2({ label, value }: { label: string; value: string }) {
+  return (
+    <>
+      <dt className="text-slate-500">{label}</dt>
+      <dd className="truncate text-right text-slate-300" title={value}>{value}</dd>
+    </>
   );
 }
 

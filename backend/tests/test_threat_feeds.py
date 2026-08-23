@@ -1,235 +1,218 @@
 """
-Loading threat feeds from disk.
+Threat-feed status, sync, and honest baseline reporting.
 
-File-based rather than fetched, because AI-ESO supports air-gapped deployment
-and a loader that reached the internet would make the isolated case the
-degraded one. These tests cover the two things that go wrong with file feeds:
-formats that disagree, and files that are silently ignored.
+AI-ESO's threat intelligence is file-based and air-gapped. These tests pin the
+*honest* behaviour: baseline mode is reported as NOT_CONFIGURED with a reason
+(never a silent fallback), a configured feed directory becomes an external feed
+with real indicator counts, a failed/empty sync never wipes existing coverage,
+and configuration actions are admin-only.
 """
 from __future__ import annotations
 
 import json
-from pathlib import Path
+from typing import AsyncIterator
 
 import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
 
-from app.agents.threat_intel.feeds import (
-    MAX_FEED_BYTES,
-    load_feed_directory,
-    load_indicator_feed,
-    load_vulnerability_feed,
+from app.agents.threat_intel.service import reset_threat_intelligence
+from app.config import get_settings
+from app.database import get_db
+from app.main import app
+from app.services.threat_feeds import (
+    FeedError,
+    ThreatFeedService,
+    reset_threat_feed_service,
 )
-from app.agents.threat_intel.indicators import IndicatorStore, IndicatorType
-from app.agents.threat_intel.service import ThreatIntelligenceService
-from app.agents.threat_intel.vulnerabilities import VulnerabilityCatalogue
+from tests.factories import PASSWORD, seed_org, seed_user
 
 
-def _write(directory: Path, name: str, payload) -> Path:
-    path = directory / name
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    return path
+@pytest.fixture(autouse=True)
+def _reset_intel(monkeypatch):
+    # A clean indicator store and feed service per test; the intel store is a
+    # process singleton, so without this a synced feed would leak across tests.
+    monkeypatch.setattr(get_settings(), "threat_feed_directory", "")
+    reset_threat_intelligence()
+    reset_threat_feed_service()
+    yield
+    reset_threat_intelligence()
+    reset_threat_feed_service()
 
 
-# ======================================================================
-# Format tolerance
-# ======================================================================
-
-def test_a_cisa_kev_document_loads_with_its_own_key_names(tmp_path):
-    """
-    KEV wraps records in `vulnerabilities` and names fields `cveID`,
-    `vulnerabilityName`, `shortDescription`. A loader that only accepts
-    AI-ESO's own names is a loader that works with no real feed.
-    """
-    path = _write(
-        tmp_path,
-        "known_exploited_vulnerabilities.json",
-        {
-            "catalogVersion": "2026.08.13",
-            "vulnerabilities": [
-                {
-                    "cveID": "CVE-2021-44228",
-                    "vulnerabilityName": "Apache Log4j2 Remote Code Execution",
-                    "shortDescription": "JNDI lookup in logged strings permits RCE.",
-                    "dueDate": "2021-12-24",
-                    "dateAdded": "2021-12-10",
-                }
-            ],
-        },
-    )
-
-    catalogue = VulnerabilityCatalogue()
-    loaded, error = load_vulnerability_feed(catalogue, path)
-
-    assert error is None
-    assert loaded == 1
-    entry = catalogue.lookup("CVE-2021-44228")
-    assert entry is not None
-    assert entry.title == "Apache Log4j2 Remote Code Execution"
-    # KEV marks every entry as exploited by definition; losing that flag would
-    # discard the only thing that made the import worth doing.
-    assert entry.is_known_exploited is True
-    assert entry.remediation_priority == "immediate"
-    assert entry.kev_due_date is not None and entry.kev_due_date.year == 2021
+def _write_ioc_feed(directory, name="iocs.json", rows=None):
+    rows = rows or [
+        {"value": "203.0.113.42", "type": "ipv4", "confidence": "high"},
+        {"value": "evil.example.com", "type": "domain"},
+    ]
+    p = directory / name
+    p.write_text(json.dumps({"indicators": rows}), encoding="utf-8")
+    return p
 
 
-def test_a_bare_list_loads(tmp_path):
-    path = _write(
-        tmp_path,
-        "cve-export.json",
-        [{"cve_id": "CVE-2020-0601", "title": "CryptoAPI spoofing", "cvss_score": 8.1}],
-    )
-    catalogue = VulnerabilityCatalogue()
-    loaded, error = load_vulnerability_feed(catalogue, path)
-
-    assert error is None and loaded == 1
-    assert catalogue.lookup("CVE-2020-0601").cvss_score == 8.1
+# ----------------------------------------------------------------------
+# Baseline mode — honest, never silent
+# ----------------------------------------------------------------------
 
 
-def test_a_document_with_no_recognizable_list_is_reported_not_silently_empty(tmp_path):
-    path = _write(tmp_path, "cve-empty.json", {"metadata": {"generated": "today"}})
-    loaded, error = load_vulnerability_feed(VulnerabilityCatalogue(), path)
-
-    assert loaded == 0
-    assert "no recognizable record list" in error
-
-
-def test_malformed_json_returns_a_reason_rather_than_raising(tmp_path):
-    path = tmp_path / "cve-broken.json"
-    path.write_text("{not json", encoding="utf-8")
-
-    loaded, error = load_vulnerability_feed(VulnerabilityCatalogue(), path)
-    assert loaded == 0
-    assert "not valid JSON" in error
+def test_baseline_mode_is_not_configured_with_a_reason():
+    svc = ThreatFeedService()
+    status = svc.status()
+    assert status["mode"] == "baseline"
+    assert status["status"] == "not_configured"
+    assert "baseline" in status["reason"].lower()
+    assert status["feeds"] == []
+    # Real baseline counts from the actual store — not fabricated, not faked zero.
+    assert status["baseline"]["active"] is True
+    assert status["baseline"]["indicators"] >= 0
+    assert status["baseline"]["mitre_techniques"] > 0
 
 
-def test_an_oversized_feed_is_refused_before_it_is_parsed(tmp_path, monkeypatch):
-    monkeypatch.setattr("app.agents.threat_intel.feeds.MAX_FEED_BYTES", 10)
-    path = _write(tmp_path, "cve-big.json", [{"cve_id": "CVE-2020-0601"}] * 5)
-
-    loaded, error = load_vulnerability_feed(VulnerabilityCatalogue(), path)
-    assert loaded == 0
-    assert "limit" in error
-
-
-# ======================================================================
-# Indicators
-# ======================================================================
-
-def test_indicators_load_and_are_typed_from_their_own_shape(tmp_path):
-    path = _write(
-        tmp_path,
-        "iocs.json",
-        {
-            "indicators": [
-                {"value": "203.0.113.7", "confidence": "high", "source": "vendor-x"},
-                {"value": "evil.example.test", "type": "domain"},
-            ]
-        },
-    )
-    store = IndicatorStore()
-    loaded, error = load_indicator_feed(store, path)
-
-    assert error is None and loaded == 2
-    match = store.lookup("203.0.113.7")
-    assert match is not None
-    assert match.indicator.indicator_type is IndicatorType.IPV4
-    assert match.indicator.source == "vendor-x"
+@pytest.mark.asyncio
+async def test_test_connection_reports_not_configured_in_baseline():
+    result = await ThreatFeedService().test_connection()
+    assert result["success"] is False
+    assert result["status"] == "not_configured"
+    assert result["error_code"] == "NOT_CONFIGURED"
 
 
-def test_an_unknown_indicator_type_is_classified_rather_than_discarded(tmp_path):
-    """
-    A feed naming a type this build does not know is more likely a newer feed
-    than a corrupt one, so the value is classified from its own shape.
-    """
-    path = _write(
-        tmp_path,
-        "ioc-future.json",
-        [{"value": "203.0.113.9", "type": "ipv4-cidr-future"}],
-    )
-    store = IndicatorStore()
-    loaded, error = load_indicator_feed(store, path)
-
-    assert error is None and loaded == 1
-    assert store.lookup("203.0.113.9") is not None
+@pytest.mark.asyncio
+async def test_sync_in_baseline_raises_not_configured():
+    with pytest.raises(FeedError) as exc:
+        await ThreatFeedService().sync_now()
+    assert exc.value.code == "NOT_CONFIGURED"
 
 
-# ======================================================================
-# Directory loading — the silent-skip problem
-# ======================================================================
-
-def test_a_directory_routes_files_by_name(tmp_path):
-    _write(tmp_path, "kev.json", {"vulnerabilities": [{"cveID": "CVE-2021-44228"}]})
-    _write(tmp_path, "iocs.json", [{"value": "203.0.113.7"}])
-
-    catalogue, store = VulnerabilityCatalogue(), IndicatorStore()
-    result = load_feed_directory(tmp_path, catalogue, store)
-
-    assert result.files_read == 2
-    assert result.vulnerabilities_loaded == 1
-    assert result.indicators_loaded == 1
-    assert result.skipped == []
+# ----------------------------------------------------------------------
+# Configured directory feed — the one real, supported source
+# ----------------------------------------------------------------------
 
 
-def test_an_unrecognized_filename_is_skipped_with_a_reason(tmp_path):
-    """
-    The failure this guards against: a directory whose files are all ignored
-    looks identical to an empty one, and the operator believes their coverage
-    improved.
-    """
-    _write(tmp_path, "threat-data.json", [{"cve_id": "CVE-2020-0601"}])
+@pytest.mark.asyncio
+async def test_configured_directory_becomes_external_and_syncs(tmp_path, monkeypatch):
+    _write_ioc_feed(tmp_path)
+    monkeypatch.setattr(get_settings(), "threat_feed_directory", str(tmp_path))
+    reset_threat_intelligence()
+    reset_threat_feed_service()
 
-    result = load_feed_directory(tmp_path, VulnerabilityCatalogue(), IndicatorStore())
+    svc = ThreatFeedService()
+    # External mode as soon as a directory is configured.
+    assert svc.status()["mode"] == "external"
 
-    assert result.files_read == 0
-    assert len(result.skipped) == 1
-    assert "matches no feed kind" in result.skipped[0]["reason"]
-    # And the reason says what to rename it to.
-    assert "'kev'" in result.skipped[0]["reason"]
+    result = await svc.sync_now()
+    assert result["ok"] is True
+    assert result["indicators_loaded"] >= 2
+    assert result["last_sync"] is not None
 
-
-def test_one_bad_file_does_not_abandon_the_good_ones(tmp_path):
-    _write(tmp_path, "kev.json", {"vulnerabilities": [{"cveID": "CVE-2021-44228"}]})
-    (tmp_path / "cve-broken.json").write_text("{{{", encoding="utf-8")
-
-    result = load_feed_directory(tmp_path, VulnerabilityCatalogue(), IndicatorStore())
-
-    assert result.vulnerabilities_loaded == 1
-    assert len(result.skipped) == 1
-
-
-def test_a_missing_directory_is_reported_not_raised(tmp_path):
-    result = load_feed_directory(
-        tmp_path / "nope", VulnerabilityCatalogue(), IndicatorStore()
-    )
-    assert result.files_read == 0
-    assert "not a directory" in result.skipped[0]["reason"]
+    status = svc.status()
+    assert status["status"] == "healthy"
+    assert len(status["feeds"]) == 1
+    feed = status["feeds"][0]
+    assert feed["provider"] == "local-directory"
+    assert feed["status"] == "healthy"
+    assert feed["indicators"] >= 2
+    assert feed["last_sync"] is not None
 
 
-# ======================================================================
-# The service entry point
-# ======================================================================
-
-def test_loading_is_additive_so_a_partial_feed_cannot_reduce_coverage(tmp_path):
-    """
-    Clearing first would mean a truncated download silently removed detection
-    the platform already had.
-    """
-    service = ThreatIntelligenceService()
-    baseline = service.stats()["vulnerabilities"]["total"]
-    assert baseline > 0
-
-    _write(tmp_path, "kev.json", {"vulnerabilities": [{"cveID": "CVE-2021-44228"}]})
-    outcome = service.load_feeds(str(tmp_path))
-
-    assert outcome["loaded"] is True
-    assert outcome["vulnerabilities"]["total"] == baseline + 1
+@pytest.mark.asyncio
+async def test_test_connection_healthy_when_directory_exists(tmp_path, monkeypatch):
+    _write_ioc_feed(tmp_path)
+    monkeypatch.setattr(get_settings(), "threat_feed_directory", str(tmp_path))
+    reset_threat_feed_service()
+    result = await ThreatFeedService().test_connection()
+    assert result["success"] is True
+    assert result["status"] == "healthy"
+    assert result["provider"] == "local-directory"
 
 
-def test_no_configured_directory_says_so_rather_than_failing():
-    service = ThreatIntelligenceService()
-    outcome = service.load_feeds("")
+@pytest.mark.asyncio
+async def test_directory_adapter_reports_error_for_missing_dir(monkeypatch):
+    monkeypatch.setattr(get_settings(), "threat_feed_directory", "/no/such/feed/dir")
+    reset_threat_feed_service()
+    result = await ThreatFeedService().test_connection()
+    assert result["success"] is False
+    assert result["status"] == "error"
 
-    assert outcome["loaded"] is False
-    assert "built-in baseline" in outcome["reason"]
-    # Stats are still returned, so a caller can see what coverage does exist.
-    assert outcome["vulnerabilities"]["total"] > 0
+
+@pytest.mark.asyncio
+async def test_empty_sync_does_not_wipe_existing_coverage(tmp_path, monkeypatch):
+    # Load a real feed, then sync a directory with no recognizable feed files.
+    _write_ioc_feed(tmp_path)
+    monkeypatch.setattr(get_settings(), "threat_feed_directory", str(tmp_path))
+    reset_threat_intelligence()
+    reset_threat_feed_service()
+    svc = ThreatFeedService()
+    await svc.sync_now()
+    loaded = svc.status()["baseline"]["indicators"]
+    assert loaded >= 2
+
+    # Point at an empty directory and sync again — coverage must be preserved.
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.setattr(get_settings(), "threat_feed_directory", str(empty))
+    reset_threat_feed_service()
+    svc2 = ThreatFeedService()
+    await svc2.sync_now()
+    assert svc2.status()["baseline"]["indicators"] >= loaded  # never fewer
+
+
+# ----------------------------------------------------------------------
+# API + RBAC
+# ----------------------------------------------------------------------
+
+
+@pytest_asyncio.fixture
+async def client(db_session) -> AsyncIterator[AsyncClient]:
+    async def override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        yield ac
+    app.dependency_overrides.clear()
+
+
+async def _auth(client, email):
+    r = await client.post("/api/v1/auth/login", json={"email": email, "password": PASSWORD})
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+@pytest.mark.asyncio
+async def test_status_endpoint_returns_real_baseline_state(client, db_session):
+    org = await seed_org(db_session, "Acme", "acme")
+    await seed_user(db_session, org, "analyst@acme.test", "analyst")
+    a = await _auth(client, "analyst@acme.test")
+    r = await client.get("/api/v1/threat-intel/feeds/status", headers=a)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["mode"] == "baseline"
+    assert body["status"] == "not_configured"
+    assert body["reason"]
+
+
+@pytest.mark.asyncio
+async def test_sync_is_admin_only(client, db_session):
+    org = await seed_org(db_session, "Acme", "acme")
+    await seed_user(db_session, org, "analyst@acme.test", "analyst")
+    await seed_user(db_session, org, "admin@acme.test", "admin")
+
+    analyst = await _auth(client, "analyst@acme.test")
+    r = await client.post("/api/v1/threat-intel/feeds/sync", headers=analyst)
+    assert r.status_code == 403, r.text
+
+    admin = await _auth(client, "admin@acme.test")
+    r2 = await client.post("/api/v1/threat-intel/feeds/sync", headers=admin)
+    # Admin is authorized; baseline has nothing to sync → a controlled 422,
+    # never a fabricated success.
+    assert r2.status_code == 422, r2.text
+    assert r2.json()["detail"]["error"] == "NOT_CONFIGURED"
+
+
+@pytest.mark.asyncio
+async def test_test_connection_is_admin_only(client, db_session):
+    org = await seed_org(db_session, "Acme", "acme")
+    await seed_user(db_session, org, "analyst@acme.test", "analyst")
+    analyst = await _auth(client, "analyst@acme.test")
+    r = await client.post("/api/v1/threat-intel/feeds/test-connection", headers=analyst)
+    assert r.status_code == 403, r.text

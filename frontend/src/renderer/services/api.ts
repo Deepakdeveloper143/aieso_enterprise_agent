@@ -95,6 +95,9 @@ import type {
   SocDashboard,
   ScanDetail,
   ScanResult,
+  ThreatFeedStatus,
+  ThreatFeedSyncResult,
+  ThreatFeedTestResult,
   TokenResponse,
   WorkingContext,
 } from "../types";
@@ -436,6 +439,11 @@ export const api = {
   listScans: () => request<{ total: number; scans: Scan[] }>("GET", "/scans"),
 
   getScan: (scanId: string) => request<ScanDetail>("GET", `/scans/${scanId}`),
+
+  threatFeedStatus: () => request<ThreatFeedStatus>("GET", "/threat-intel/feeds/status"),
+  threatFeedSync: () => request<ThreatFeedSyncResult>("POST", "/threat-intel/feeds/sync"),
+  threatFeedTestConnection: () =>
+    request<ThreatFeedTestResult>("POST", "/threat-intel/feeds/test-connection"),
 
   runScan: (agentType: string, scanType = "quick") =>
     request<ScanResult>("POST", "/scans/run", { agent_type: agentType, scan_type: scanType }),
