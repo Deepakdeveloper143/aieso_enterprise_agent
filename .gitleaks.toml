@@ -1,0 +1,18 @@
+# gitleaks configuration for AI-ESO.
+#
+# The default ruleset is extended, with one allowlist: the secret-scanner tests
+# deliberately contain FAKE credentials (canonical examples like
+# AKIAIOSFODNN7EXAMPLE, plus dummy Stripe/GitHub/Google/etc. tokens) as fixtures
+# that verify AI-ESO's own detector finds such patterns. They are not real
+# secrets, so gitleaks must not flag them.
+title = "AI-ESO gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake secrets used only as test fixtures for the secret scanner"
+paths = [
+  '''backend/tests/test_github_agent\.py''',
+  '''backend/tests/test_prompt_purify\.py''',
+]
