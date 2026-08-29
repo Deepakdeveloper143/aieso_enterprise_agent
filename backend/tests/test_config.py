@@ -79,7 +79,16 @@ def test_empty_origins_yield_an_empty_list(monkeypatch):
 
 def test_origins_default_when_unset(monkeypatch):
     monkeypatch.delenv("ALLOWED_ORIGINS", raising=False)
-    assert Settings().allowed_origins == ["http://localhost:3000", "http://localhost:5173"]
+    # Ignore the developer's real .env (which may set ALLOWED_ORIGINS) so this
+    # asserts the true in-code default, not whatever the local environment has.
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+    assert Settings().allowed_origins == [
+        "http://localhost:3000",
+        "http://localhost:5173",
+        "http://localhost:5175",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:5175",
+    ]
 
 
 # ----------------------------------------------------------------------

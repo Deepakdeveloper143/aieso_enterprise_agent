@@ -91,6 +91,9 @@ import type {
   ReportType,
   RepositoryScanResult,
   Scan,
+  SecurityGraph,
+  AttackPaths,
+  NodeRisk,
   SessionMemoryEntry,
   SocDashboard,
   ScanDetail,
@@ -439,6 +442,11 @@ export const api = {
   listScans: () => request<{ total: number; scans: Scan[] }>("GET", "/scans"),
 
   getScan: (scanId: string) => request<ScanDetail>("GET", `/scans/${scanId}`),
+
+  securityGraph: () => request<SecurityGraph>("GET", "/security-graph"),
+  securityGraphAttackPaths: () => request<AttackPaths>("GET", "/security-graph/attack-paths"),
+  securityGraphNodeRisk: (nodeType: string, nodeId: string) =>
+    request<NodeRisk>("GET", `/security-graph/node/${nodeType}/${encodeURIComponent(nodeId)}/risk`),
 
   threatFeedStatus: () => request<ThreatFeedStatus>("GET", "/threat-intel/feeds/status"),
   threatFeedSync: () => request<ThreatFeedSyncResult>("POST", "/threat-intel/feeds/sync"),

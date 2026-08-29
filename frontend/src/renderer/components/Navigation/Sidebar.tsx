@@ -23,6 +23,7 @@ import {
   Activity,
   Settings,
   Share2,
+  GitBranch,
 } from "lucide-react";
 import { NavLink } from "react-router-dom";
 
@@ -48,6 +49,7 @@ const LINKS = [
   { to: "/network", label: "Network Security", icon: Network, permission: "finding:read" },
   { to: "/compliance", label: "Compliance", icon: ClipboardList, permission: "finding:read" },
   { to: "/quantum", label: "Quantum Security", icon: Atom, permission: "finding:read" },
+  { to: "/security-graph", label: "Security Graph", icon: GitBranch, permission: "finding:read" },
   { to: "/scans", label: "Scans", icon: Radar, permission: "scan:read" },
   { to: "/repositories", label: "Repo Scanner", icon: FileArchive, permission: "scan:run" },
   { to: "/agents", label: "Agents", icon: Bot, permission: "agent:read" },

@@ -203,6 +203,49 @@ export interface ThreatFeedTestResult {
   error?: string | null;
 }
 
+export interface GraphNode {
+  id: string;
+  type: string;
+  label: string;
+  severity?: string | null;
+  risk_score?: number | null;
+  role?: string | null;
+  status?: string | null;
+  [k: string]: unknown;
+}
+export interface GraphEdge {
+  source: string;
+  target: string;
+  relation: string;
+}
+export interface SecurityGraph {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  counts: { nodes: number; edges: number; findings_capped: boolean };
+}
+export interface AttackPath {
+  entry_point: { type: string; id: string; title: string; severity: string };
+  path: { type: string; label: string; role?: string; severity?: string }[];
+  affected_asset: { type: string; label: string; role?: string };
+  risk: string;
+  recommended_control: string;
+  basis: string;
+}
+export interface AttackPaths {
+  paths: AttackPath[];
+  count: number;
+  note: string;
+}
+export interface NodeRisk {
+  node: string;
+  finding_count?: number;
+  severity_breakdown?: Record<string, number>;
+  worst_severity?: string | null;
+  max_risk_score?: number;
+  top_findings?: { id: string; severity: string; title: string; risk_score: number }[];
+  reason?: string;
+}
+
 export interface ScanAgentExecution {
   agent: string;
   status: string;

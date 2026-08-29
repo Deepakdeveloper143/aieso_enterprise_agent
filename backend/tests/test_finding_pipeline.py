@@ -202,12 +202,17 @@ async def test_low_severity_is_recorded_without_an_approval(pipeline, db_session
 
 
 @pytest.mark.asyncio
-async def test_low_confidence_finding_is_kept_out_of_the_approval_queue(pipeline, db_session):
+async def test_low_confidence_finding_is_kept_out_of_the_approval_queue(pipeline, db_session, monkeypatch):
     """
     A medium finding detected at 40% confidence scores as minimal risk. It is
     worth recording for correlation, but asking a human to decide on it is the
     queue noise that causes real alerts to be missed.
     """
+    # Pin the risk floor to the in-code default so the developer's ambient .env
+    # (which may set WORKFLOW_MIN_RISK_SCORE=0) cannot change the outcome.
+    from app.services import finding_pipeline as _module
+
+    monkeypatch.setattr(_module.settings, "workflow_min_risk_score", 15.0)
     result = await pipeline.process(
         [
             make_finding(
