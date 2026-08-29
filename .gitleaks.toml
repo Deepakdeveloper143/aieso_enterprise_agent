@@ -11,8 +11,18 @@ title = "AI-ESO gitleaks config"
 useDefault = true
 
 [allowlist]
-description = "Fake secrets used only as test fixtures for the secret scanner"
+description = "Fixtures and detector-source that legitimately contain secret-shaped strings"
 paths = [
+  # Secret-scanner tests: fake credentials (AKIAIOSFODNN7EXAMPLE, dummy
+  # Stripe/GitHub/Google/etc. tokens) used as fixtures to prove AI-ESO's own
+  # detector finds such patterns.
   '''backend/tests/test_github_agent\.py''',
   '''backend/tests/test_prompt_purify\.py''',
+  # AI-ESO's own scanners: these files DEFINE what a secret looks like. They
+  # carry marker strings and regexes (e.g. "-----BEGIN RSA PRIVATE KEY-----"
+  # header markers, "sk-ant-" patterns) — detection logic, not real secrets.
+  '''backend/app/agents/quantum/scanners/ssh_keys\.py''',
+  '''backend/app/agents/github/scanners/.*\.py''',
+  # This config names a canonical example AWS key in a comment.
+  '''\.gitleaks\.toml''',
 ]
